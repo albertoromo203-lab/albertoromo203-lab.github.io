@@ -11,7 +11,7 @@ here, and Instagram downloads it from GitHub Pages instead:
 
 Usage (run from anywhere; --repo is a checkout of albertoromo203-lab.github.io):
     python3 mirror.py add   <page_id> <local file> <name>   [--repo DIR]   copy one file in
-    python3 mirror.py push  [--repo DIR]     commit + push media/, wait until served, prune old
+    python3 mirror.py push  [--repo DIR] [--no-wait]   commit + push media/, wait until served, prune old
     python3 mirror.py check <page_id> <name>...              HTTP check, prints JSON
     python3 mirror.py url   <page_id> <name>                 prints the public URL
 
@@ -112,7 +112,7 @@ def prune(repo):
     return gone
 
 
-def push(repo):
+def push(repo, no_wait=False):
     # Stash the new files, move onto the newest main, put them back (other routines push too).
     staging = Path("/tmp/mirror-staging")
     shutil.rmtree(staging, ignore_errors=True)
@@ -147,14 +147,14 @@ def push(repo):
     files = [p for p in git(repo, "show", "--name-only", "--pretty=format:", "HEAD").split()
              if p.startswith("media/") and not p.endswith("index.json") and (repo / p).exists()]
     pending = {f"{SITE}/{p}" for p in files}
-    deadline = time.time() + 900
+    deadline = time.time() + (0 if no_wait else 900)
     while pending and time.time() < deadline:
         pending = {u for u in pending if not served(u)}
         if pending:
             time.sleep(20)
     print(json.dumps({"pushed": True, "posts": names, "files": len(files), "pruned": gone,
-                      "not_served_yet": sorted(pending)}))
-    if pending:
+                      "not_served_yet": "not checked (--no-wait)" if no_wait else sorted(pending)}))
+    if pending and not no_wait:
         sys.exit(1)
 
 
@@ -175,7 +175,10 @@ def main():
             sys.exit(__doc__)
         add(repo, *args)
     elif cmd == "push":
-        push(repo_dir(args))
+        no_wait = "--no-wait" in args
+        if no_wait:
+            args.remove("--no-wait")
+        push(repo_dir(args), no_wait)
     else:
         sys.exit(__doc__)
 
