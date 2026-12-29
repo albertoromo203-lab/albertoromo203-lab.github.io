@@ -14,8 +14,10 @@ Usage (run from anywhere; --repo is a checkout of albertoromo203-lab.github.io):
     python3 mirror.py push  [--repo DIR] [--no-wait]   commit + push media/, wait until served, prune old
     python3 mirror.py check <page_id> <name>...              HTTP check, prints JSON
     python3 mirror.py url   <page_id> <name>                 prints the public URL
+    python3 mirror.py drop  <page_id>... [--repo DIR]        remove posts already published everywhere (then run push)
+    python3 mirror.py size  [--repo DIR]                     site size in MB (GitHub Pages allows 1 GB; act over 800)
 
-Rules: file names keep only [A-Za-z0-9._-]; a folder is pruned 21 days after it
+Rules: file names keep only [A-Za-z0-9._-]; a folder is pruned 15 days after it
 was added (media/index.json keeps the dates), so the Pages site stays small.
 """
 import datetime as dt
@@ -30,7 +32,7 @@ import urllib.request
 from pathlib import Path
 
 SITE = "https://albertoromo203-lab.github.io"
-KEEP_DAYS = 21
+KEEP_DAYS = 15
 
 
 def clean_id(page_id):
@@ -112,6 +114,21 @@ def prune(repo):
     return gone
 
 
+def drop(repo, page_ids):
+    """Only for posts already published on Instagram and, for Experiments, as a trial reel."""
+    dropped = repo / "media" / ".dropped"
+    old = dropped.read_text().split() if dropped.exists() else []
+    dropped.parent.mkdir(parents=True, exist_ok=True)
+    dropped.write_text("\n".join(sorted(set(old) | {clean_id(p) for p in page_ids})))
+    print(json.dumps({"to_drop": len(page_ids)}))
+
+
+def size(repo):
+    out = git(repo, "ls-tree", "-r", "-l", "HEAD")
+    mb = sum(int(line.split()[3]) for line in out.splitlines() if line.split()[3].isdigit()) / 1e6
+    print(json.dumps({"site_mb": round(mb, 1), "limit_mb": 1000, "warning": mb > 800}))
+
+
 def push(repo, no_wait=False):
     # Stash the new files, move onto the newest main, put them back (other routines push too).
     staging = Path("/tmp/mirror-staging")
@@ -129,6 +146,16 @@ def push(repo, no_wait=False):
         shutil.copytree(staging, repo / "media", dirs_exist_ok=True)
         (repo / "media" / "index.json").write_text(json.dumps(merged, indent=1, sort_keys=True))
     gone = prune(repo)
+    marker = repo / "media" / ".dropped"
+    if marker.exists():
+        index_path = repo / "media" / "index.json"
+        index = json.loads(index_path.read_text())
+        for pid in marker.read_text().split():
+            shutil.rmtree(repo / "media" / pid, ignore_errors=True)
+            if index.pop(pid, None):
+                gone.append(pid)
+        index_path.write_text(json.dumps(index, indent=1, sort_keys=True))
+        marker.unlink()
     git(repo, "add", "-A", "--", "media")
     if not git(repo, "status", "--porcelain", "--", "media").strip():
         print(json.dumps({"pushed": False, "pruned": gone, "note": "nothing new"}))
@@ -174,6 +201,11 @@ def main():
         if len(args) != 3:
             sys.exit(__doc__)
         add(repo, *args)
+    elif cmd == "drop" and args:
+        repo = repo_dir(args)
+        drop(repo, args)
+    elif cmd == "size":
+        size(repo_dir(args))
     elif cmd == "push":
         no_wait = "--no-wait" in args
         if no_wait:
